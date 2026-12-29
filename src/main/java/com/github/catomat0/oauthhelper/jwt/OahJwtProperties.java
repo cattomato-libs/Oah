@@ -11,6 +11,7 @@ public class OahJwtProperties {
     private long refreshTokenExpiration = 1_209_600_000L;
     private String redisKeyPrefix = "RT:";
     private RefreshCookie refreshCookie = new RefreshCookie();
+    private AccessTokenBlacklist accessTokenBlacklist = new AccessTokenBlacklist();
 
     @PostConstruct
     void validate() {
@@ -52,6 +53,11 @@ public class OahJwtProperties {
     public String getRedisKeyPrefix() { return redisKeyPrefix; }
     public void setRedisKeyPrefix(String redisKeyPrefix) { this.redisKeyPrefix = redisKeyPrefix; }
 
+    public AccessTokenBlacklist getAccessTokenBlacklist() { return accessTokenBlacklist; }
+    public void setAccessTokenBlacklist(AccessTokenBlacklist accessTokenBlacklist) {
+        this.accessTokenBlacklist = accessTokenBlacklist;
+    }
+
     public RefreshCookie getRefreshCookie() { return refreshCookie; }
     public void setRefreshCookie(RefreshCookie refreshCookie) { this.refreshCookie = refreshCookie; }
 
@@ -62,7 +68,25 @@ public class OahJwtProperties {
                 + ", accessTokenExpiration=" + accessTokenExpiration
                 + ", refreshTokenExpiration=" + refreshTokenExpiration
                 + ", redisKeyPrefix='" + redisKeyPrefix + '\''
-                + ", refreshCookie=" + refreshCookie + '}';
+                + ", refreshCookie=" + refreshCookie
+                + ", accessTokenBlacklist=" + accessTokenBlacklist + '}';
+    }
+
+    /** 로그아웃한 access token 차단. 켜면 인증 요청마다 Redis 를 한 번 조회한다. */
+    public static class AccessTokenBlacklist {
+        private boolean enabled = false;
+        private String redisKeyPrefix = "BL:";
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+
+        public String getRedisKeyPrefix() { return redisKeyPrefix; }
+        public void setRedisKeyPrefix(String redisKeyPrefix) { this.redisKeyPrefix = redisKeyPrefix; }
+
+        @Override
+        public String toString() {
+            return "AccessTokenBlacklist{enabled=" + enabled + ", redisKeyPrefix='" + redisKeyPrefix + "'}";
+        }
     }
 
     public static class RefreshCookie {

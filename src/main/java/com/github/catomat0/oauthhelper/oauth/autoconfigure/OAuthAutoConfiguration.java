@@ -4,6 +4,7 @@ import com.github.catomat0.oauthhelper.oauth.OahAuthorizeUrlBuilder;
 import com.github.catomat0.oauthhelper.oauth.OahLoginService;
 import com.github.catomat0.oauthhelper.oauth.OahOAuth;
 import com.github.catomat0.oauthhelper.oauth.OahProperties;
+import com.github.catomat0.oauthhelper.oauth.OahStateCookieWriter;
 import com.github.catomat0.oauthhelper.oauth.OahStateService;
 import com.github.catomat0.oauthhelper.oauth.OahTokenClient;
 import com.github.catomat0.oauthhelper.oauth.OahUserInfoClient;
@@ -60,6 +61,12 @@ public class OAuthAutoConfiguration {
         return new OahAuthorizeUrlBuilder(properties);
     }
 
+    @Bean
+    @ConditionalOnMissingBean
+    public OahStateCookieWriter oauthStateCookieWriter(OahProperties properties) {
+        return new OahStateCookieWriter(properties);
+    }
+
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(RedisTemplate.class)
     @ConditionalOnBean(RedisTemplate.class)
@@ -78,8 +85,9 @@ public class OAuthAutoConfiguration {
         @ConditionalOnMissingBean
         OahOAuth oahOAuth(OahStateService state,
                           OahAuthorizeUrlBuilder authorize,
-                          OahLoginService login) {
-            return new OahOAuth(state, authorize, login);
+                          OahLoginService login,
+                          OahStateCookieWriter stateCookie) {
+            return new OahOAuth(state, authorize, login, stateCookie);
         }
     }
 }

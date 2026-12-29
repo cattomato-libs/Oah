@@ -1,7 +1,7 @@
 package com.github.catomat0.oauthhelper.oauth;
 
 /**
- * OAuth 관련 서비스 3개를 묶은 파사드.
+ * OAuth 관련 서비스를 묶은 파사드.
  * <p>컨트롤러에서 개별 빈 3개 대신 이 하나만 주입받아 사용:
  * <pre>{@code
  * public AuthController(OahOAuth oauth) { this.oauth = oauth; }
@@ -9,11 +9,13 @@ package com.github.catomat0.oauthhelper.oauth;
  * @GetMapping("/authorize")
  * public void authorize(...) {
  *     OahAuthorizeParams p = oauth.state().issue("kakao");
+ *     oauth.stateCookie().write(response, p);
  *     String url = oauth.authorize().build("kakao", p);
  *     // ...
  * }
  * @GetMapping("/callback")
  * public ResponseEntity<?> callback(...) {
+ *     if (!oauth.stateCookie().matches(request, state)) { ... 거부 ... }
  *     String verifier = oauth.state().validateAndConsume(state, provider);
  *     OahUserInfo info = oauth.login().fetchUserInfo(provider, code, verifier);
  *     // ...
@@ -25,5 +27,6 @@ package com.github.catomat0.oauthhelper.oauth;
 public record OahOAuth(
         OahStateService state,
         OahAuthorizeUrlBuilder authorize,
-        OahLoginService login
+        OahLoginService login,
+        OahStateCookieWriter stateCookie
 ) {}

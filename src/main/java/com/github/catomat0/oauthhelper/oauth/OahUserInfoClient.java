@@ -63,7 +63,9 @@ public class OahUserInfoClient {
             profileImage = res.properties().profileImage();
         }
 
-        return new OahUserInfo(OahProvider.KAKAO.lower(), providerId, email, nickname, profileImage);
+        boolean emailVerified = Boolean.TRUE.equals(res.kakaoAccount().emailValid())
+                && Boolean.TRUE.equals(res.kakaoAccount().emailVerified());
+        return new OahUserInfo(OahProvider.KAKAO.lower(), providerId, email, nickname, profileImage, emailVerified);
     }
 
     private OahUserInfo fetchGoogle(String accessToken) {
@@ -90,7 +92,8 @@ public class OahUserInfoClient {
                             + "Ensure 'email' scope is included in oauth.google.scope and OAuth consent screen.");
         }
 
-        return new OahUserInfo(OahProvider.GOOGLE.lower(), res.sub(), res.email(), res.name(), res.picture());
+        return new OahUserInfo(OahProvider.GOOGLE.lower(), res.sub(), res.email(), res.name(), res.picture(),
+                Boolean.TRUE.equals(res.emailVerified()));
     }
 
     private static void requireEnabled(OahProperties.Provider p, OahProvider provider) {

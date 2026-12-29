@@ -12,7 +12,9 @@ public record OahKakaoUserInfoResponse(
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record KakaoAccount(
             String email,
-            Profile profile
+            Profile profile,
+            @JsonProperty("is_email_valid") Boolean emailValid,
+            @JsonProperty("is_email_verified") Boolean emailVerified
     ) {
         @JsonIgnoreProperties(ignoreUnknown = true)
         public record Profile(

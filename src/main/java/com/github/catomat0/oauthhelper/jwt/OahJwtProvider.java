@@ -6,12 +6,14 @@ import io.jsonwebtoken.security.Keys;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 public class OahJwtProvider {
 
@@ -70,6 +72,8 @@ public class OahJwtProvider {
         Date expiry = new Date(now.getTime() + ttlMillis);
 
         var builder = Jwts.builder()
+                // 같은 초에 발급해도 토큰이 달라야 rotation / 폐기가 정확히 동작한다.
+                .id(UUID.randomUUID().toString())
                 .subject(userId)
                 .claim(CLAIM_TYPE, type)
                 .issuedAt(now)
@@ -111,6 +115,14 @@ public class OahJwtProvider {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** 유효한 access token 의 남은 수명. */
+    public Duration remainingAccessLifetime(String token) {
+        parseAccess(token);
+        Date expiration = Jwts.parser().verifyWith(signingKey).build()
+                .parseSignedClaims(token).getPayload().getExpiration();
+        return Duration.ofMillis(expiration.getTime() - System.currentTimeMillis());
     }
 
     public OahJwtPayload parseAccess(String token) {

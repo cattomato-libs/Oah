@@ -41,6 +41,14 @@ public class PrefixCollisionValidator {
                 "jwt.redis-key-prefix", rtPrefix);
         checkCollision("signup-token.redis-key-prefix", stPrefix,
                 "oauth.state-redis-key-prefix", osPrefix);
+        if (jwtPropsProvider.getIfAvailable() != null
+                && jwtPropsProvider.getIfAvailable().getAccessTokenBlacklist().isEnabled()) {
+            String name = "jwt.access-token-blacklist.redis-key-prefix";
+            String blPrefix = jwtPropsProvider.getIfAvailable().getAccessTokenBlacklist().getRedisKeyPrefix();
+            checkCollision(name, blPrefix, "signup-token.redis-key-prefix", stPrefix);
+            checkCollision(name, blPrefix, "jwt.redis-key-prefix", rtPrefix);
+            checkCollision(name, blPrefix, "oauth.state-redis-key-prefix", osPrefix);
+        }
         checkCollision("jwt.redis-key-prefix", rtPrefix,
                 "oauth.state-redis-key-prefix", osPrefix);
     }
@@ -51,7 +59,7 @@ public class PrefixCollisionValidator {
             throw new OahSignupTokenException(OahSignupTokenErrorCode.REDIS_PREFIX_COLLISION,
                     nameA + " and " + nameB + " use the same value '" + a
                             + "'. Redis key collision — different tokens would share the same key space. "
-                            + "Use distinct prefixes (defaults: ST:, RT:, OS:).");
+                            + "Use distinct prefixes (defaults: ST:, RT:, OS:, BL:).");
         }
     }
 }

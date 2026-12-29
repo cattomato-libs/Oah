@@ -23,6 +23,9 @@ public enum OahErrorCode {
     EMAIL_MISSING,
     /** OAuth state 파라미터 검증 실패 (CSRF 공격 or 만료된 state). */
     STATE_INVALID,
+
+    /** oauth.state-cookie 설정으로는 콜백에서 쿠키를 받을 수 없음 (startup). */
+    STATE_COOKIE_INVALID,
     /** oauth.state-redis-key-prefix 가 다른 서비스의 Redis prefix 와 동일 (충돌 위험). */
     REDIS_PREFIX_COLLISION
 }

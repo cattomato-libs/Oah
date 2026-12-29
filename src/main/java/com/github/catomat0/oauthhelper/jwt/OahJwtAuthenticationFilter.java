@@ -4,9 +4,12 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -23,10 +26,19 @@ public class OahJwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
 
+    private static final Logger log = LoggerFactory.getLogger(OahJwtAuthenticationFilter.class);
+
     private final OahJwtProvider jwtProvider;
+    private final OahAccessTokenBlacklist blacklist;
 
     public OahJwtAuthenticationFilter(OahJwtProvider jwtProvider) {
+        this(jwtProvider, null);
+    }
+
+    /** @param blacklist 로그아웃한 토큰 차단. 사용하지 않으면 null */
+    public OahJwtAuthenticationFilter(OahJwtProvider jwtProvider, OahAccessTokenBlacklist blacklist) {
         this.jwtProvider = jwtProvider;
+        this.blacklist = blacklist;
     }
 
     @Override
@@ -34,7 +46,7 @@ public class OahJwtAuthenticationFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         String token = resolveToken(request);
-        if (token != null && jwtProvider.validateAccess(token)) {
+        if (token != null && jwtProvider.validateAccess(token) && !isRevoked(token)) {
             try {
                 OahJwtPayload payload = jwtProvider.parseAccess(token);
                 List<SimpleGrantedAuthority> authorities = payload.role() != null
@@ -42,12 +54,25 @@ public class OahJwtAuthenticationFilter extends OncePerRequestFilter {
                         : Collections.emptyList();
                 var auth = new UsernamePasswordAuthenticationToken(
                         payload.userId(), null, authorities);
-                SecurityContextHolder.getContext().setAuthentication(auth);
+                SecurityContext context = SecurityContextHolder.createEmptyContext();
+                context.setAuthentication(auth);
+                SecurityContextHolder.setContext(context);
             } catch (OahJwtException ignored) {
                 // parse 실패 → 인증정보 세팅 없이 통과 → Spring Security 가 401 처리
             }
         }
         chain.doFilter(request, response);
+    }
+
+    /** 폐기 여부를 확인할 수 없으면(Redis 장애) 통과시키지 않는다. */
+    private boolean isRevoked(String token) {
+        if (blacklist == null) return false;
+        try {
+            return blacklist.isRevoked(token);
+        } catch (RuntimeException e) {
+            log.error("[oauth-helper] access token blacklist lookup failed - request treated as unauthenticated", e);
+            return true;
+        }
     }
 
     private static String resolveToken(HttpServletRequest request) {

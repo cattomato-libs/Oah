@@ -7,8 +7,10 @@ public enum OahJwtErrorCode {
     SECRET_KEY_TOO_SHORT,
     /** 토큰 파싱 시 type 클레임이 기대값과 다름 (예: access 자리에 refresh 넣음). */
     TOKEN_TYPE_MISMATCH,
-    /** access/refresh expiration 값이 0 이하이거나 refresh < access (startup). */
+    /** access/refresh expiration 값이 0 이하이거나 refresh &lt; access (startup). */
     EXPIRATION_INVALID,
     /** jwt.refresh-cookie.same-site=None 인데 secure=false (브라우저가 쿠키 drop, startup). */
-    REFRESH_COOKIE_INSECURE_SAMESITE
+    REFRESH_COOKIE_INSECURE_SAMESITE,
+    /** jwt.access-token-blacklist.enabled=true 인데 RedisTemplate 이 없음 (startup). */
+    BLACKLIST_REQUIRES_REDIS
 }

@@ -9,6 +9,16 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,3 +34,8 @@ jobs:
 
       - name: Build
         run: ./gradlew build --no-daemon
+
+      - name: Test against a real Redis
+        run: ./gradlew test --rerun --no-daemon
+        env:
+          SPRING_PROFILES_ACTIVE: real-redis

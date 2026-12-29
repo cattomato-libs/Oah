@@ -10,6 +10,8 @@ Spring Boot용 소셜로그인 스타터. Kakao/Google OAuth2 로그인 + JWT (a
 
 - **OAuth2 로그인** — Kakao/Google 콜백에서 code → access_token → userinfo 한 번에 (Kakao/Google 표준 엔드포인트 URI 하드코딩)
 - **CSRF `state` + PKCE (S256)** — `OahStateService` 가 state 와 code_challenge 자동 생성/원자적 검증
+- **로그인 CSRF 방어** — `OahStateCookieWriter` 가 state 를 로그인을 시작한 브라우저에 묶음
+- **로그아웃한 access token 차단** — `OahAccessTokenBlacklist` (opt-in)
 - **`OahAuthorizeUrlBuilder`** — authorize URL 자동 조립 (state/PKCE/scope 포함)
 - **JWT** access/refresh 발급/검증 (JJWT 0.12.6, `type=ACCESS/REFRESH` 강제 구분)
 - **`OahJwtAuthenticationFilter`** — Bearer 토큰 → SecurityContext 자동 세팅 (Spring Security 있을 때만 등록)
@@ -32,7 +34,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.cattomato-libs:Oah:2.1.0'
+    implementation 'com.github.cattomato-libs:Oah:2.1.2'
 }
 ```
 
@@ -67,7 +69,7 @@ dependencies {
 <dependency>
     <groupId>com.github.cattomato-libs</groupId>
     <artifactId>Oah</artifactId>
-    <version>2.1.0</version>
+    <version>2.1.2</version>
 </dependency>
 ```
 
@@ -75,7 +77,7 @@ dependencies {
 
 | 표기 | 의미 |
 |---|---|
-| `2.1.0` | 특정 릴리즈 태그 (권장) |
+| `2.1.2` | 특정 릴리즈 태그 (권장) |
 | `main-SNAPSHOT` | main 브랜치 최신 커밋 (실험용, 캐시 30분) |
 | `<커밋해시>` | 특정 커밋 (재현 가능) |
 
@@ -134,7 +136,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.cattomato-libs:oauth-helper:2.1.0'
+    implementation 'com.github.cattomato-libs:oauth-helper:2.1.2'
 }
 ```
 
@@ -233,6 +235,11 @@ oauth:
   # state (CSRF) + PKCE 세팅
   state-redis-key-prefix: "OS:"                       # 디폴트 OS:
   state-ttl-seconds: 300                              # 디폴트 5분
+  state-cookie:                                       # state 를 브라우저에 묶는 쿠키 (로그인 CSRF 방어)
+    name: oauth_state
+    path: /
+    secure: true                                      # HTTP dev 는 false
+    same-site: Lax                                    # 프론트와 API 가 서로 다른 사이트면 None. Strict 는 사용 불가
 
   # OAuth HTTP client 타임아웃 (Kakao/Google 호출)
   rest-client:
@@ -250,6 +257,9 @@ jwt:
     http-only: true
     secure: true                                      # HTTP dev 는 false
     same-site: None                                   # HTTP dev 는 Lax
+  access-token-blacklist:                             # 로그아웃한 access token 차단
+    enabled: false                                    # 디폴트 false. 켜면 인증 요청마다 Redis 1회 조회
+    redis-key-prefix: "BL:"                           # 디폴트 BL:
 
 signup-token:
   secret-key: ${SIGNUP_TOKEN_SECRET}                  # ⚠️ 필수 (jwt.secret-key 와 다른 값)
@@ -285,6 +295,9 @@ signup-token:
 | `oauth.<provider>.scope` | Kakao: `account_email profile_nickname profile_image` / Google: `openid email profile` | 선택 | |
 | `oauth.state-redis-key-prefix` | `"OS:"` | 선택 | CSRF state prefix |
 | `oauth.state-ttl-seconds` | `300` (5분) | 선택 | |
+| `oauth.state-cookie.*` | name=`oauth_state`, SameSite=Lax, Secure=true | 선택 | 항상 HttpOnly. 로컬 HTTP 는 Secure=false |
+| `jwt.access-token-blacklist.enabled` | `false` | 선택 | 로그아웃한 access token 차단. Redis 필요 |
+| `jwt.access-token-blacklist.redis-key-prefix` | `"BL:"` | 선택 | |
 | `oauth.rest-client.connect-timeout-ms` | `3000` | 선택 | OAuth HTTP 클라이언트 |
 | `oauth.rest-client.read-timeout-ms` | `5000` | 선택 | |
 
@@ -310,7 +323,7 @@ openssl rand -base64 48    # signup-token.secret-key 용 (별도로 한 번 더)
 @RequestMapping("/api/auth")
 public class AuthController {
 
-    private final OahOAuth oauth;         // state + authorize + login
+    private final OahOAuth oauth;         // state + authorize + login + stateCookie
     private final OahJwt jwt;             // provider + refresh + cookie
     private final OahSignup signup;       // provider + service + cookie
     private final UserRepository userRepository;
@@ -319,6 +332,7 @@ public class AuthController {
     @GetMapping("/oauth2/{provider}/authorize")
     public void authorize(@PathVariable String provider, HttpServletResponse response) throws IOException {
         OahAuthorizeParams params = oauth.state().issue(provider);
+        oauth.stateCookie().write(response, params);               // state 를 이 브라우저에 묶음
         String url = oauth.authorize().build(provider, params);
         response.sendRedirect(url);
     }
@@ -328,7 +342,13 @@ public class AuthController {
     public ResponseEntity<?> callback(@PathVariable String provider,
                                      @RequestParam String code,
                                      @RequestParam String state,
+                                     HttpServletRequest request,
                                      HttpServletResponse response) {
+        // 로그인을 시작한 브라우저가 맞는지 먼저 확인 (로그인 CSRF 방어)
+        if (!oauth.stateCookie().matches(request, state)) {
+            throw new OahException(OahErrorCode.STATE_INVALID, "State does not belong to this browser");
+        }
+        oauth.stateCookie().clear(response);
         String codeVerifier = oauth.state().validateAndConsume(state, provider);
         if (codeVerifier == null) {
             throw new OahException(OahErrorCode.STATE_INVALID, "Invalid or reused state");
@@ -425,6 +445,31 @@ public ResponseEntity<?> signup(@RequestBody SignupRequest req,
 }
 ```
 
+### 4-2-1. 로그아웃
+
+refresh token 만 지우면 이미 발급된 access token 은 만료될 때까지 계속 쓸 수 있습니다.
+`jwt.access-token-blacklist.enabled=true` 로 켜고 로그아웃에서 `revoke` 를 호출하면 `OahJwtAuthenticationFilter` 가 바로 막습니다.
+
+```java
+@PostMapping("/logout")
+public void logout(@RequestHeader(HttpHeaders.AUTHORIZATION) String authorization, HttpServletResponse response) {
+    String access = authorization.substring("Bearer ".length());
+    if (!jwtProvider.validateAccess(access)) {
+        throw new OahJwtException(OahJwtErrorCode.TOKEN_TYPE_MISMATCH, "Invalid access token");
+    }
+    refreshTokenService.delete(jwtProvider.parseAccess(access).userId());
+    accessTokenBlacklist.revoke(access);
+    refreshCookieWriter.clear(response);
+}
+```
+
+Redis 장애로 폐기 여부를 확인할 수 없으면 통과시키지 않고 미인증(401)으로 처리합니다.
+
+### 4-2-2. 이메일로 기존 계정을 찾을 때
+
+회원은 `provider + providerId` 로 찾는 것이 안전합니다. 이메일로 기존 계정을 연결해야 한다면 **반드시 `info.emailVerified()` 가 true 일 때만** 하세요.
+확인되지 않은 이메일을 믿으면 다른 사람 계정에 로그인될 수 있습니다.
+
 ### 4-3. SecurityConfig 통합 (`OahJwtAuthenticationFilter` 등록)
 
 ```java
@@ -459,6 +504,7 @@ public class SecurityConfig {
 |---|---|---|
 | `OahStateService` | `issue(provider)` → `OahAuthorizeParams` | 🌟 state + PKCE code_challenge 발급 (Redis 저장) |
 | | `validateAndConsume(state, provider)` → codeVerifier | 🌟 원자적 GETDEL, code_verifier 반환 |
+| `OahStateCookieWriter` | `write/matches/clear` | 🌟 state 를 브라우저에 묶음 (로그인 CSRF 방어) |
 | `OahAuthorizeUrlBuilder` | `build(provider, params)` | authorize URL 조립 (state/PKCE/scope 포함) |
 | `OahLoginService` | `fetchUserInfo(provider, code)` | 비-PKCE code → userinfo |
 | | `fetchUserInfo(provider, code, codeVerifier)` | 🌟 PKCE code → userinfo |
@@ -471,6 +517,7 @@ public class SecurityConfig {
 | `OahRefreshTokenService` | `save/get/validate/delete` | Redis `RT:{userId}` |
 | | `validateAndConsume` (Redis 6.2+) | 🌟 원자적 rotation |
 | `OahRefreshTokenCookieWriter` | `write/read/clear` | 🌟 refresh HttpOnly 쿠키 관리 |
+| `OahAccessTokenBlacklist` | `revoke/isRevoked` | 로그아웃한 access token 차단 (opt-in) |
 | `OahJwtAuthenticationFilter` | (Spring Security 필터) | 🌟 Bearer → SecurityContext 자동 세팅 |
 | `OahSignupTokenProvider` | `builder(provider,id,email)` | fluent 발급, 임의 클레임 추가 |
 | | `validate(token)`, `parse(token)` | 서명/타입 검증 |
@@ -478,7 +525,7 @@ public class SecurityConfig {
 | `OahSignupTokenCookieWriter` | `write/read/clear` | HttpOnly 쿠키 관리 |
 | `OahSignupTokenSecurity` | `corsForCookieAuth(...)` | CORS 헬퍼 |
 | **파사드 (v2.1.0+)** | | |
-| `OahOAuth` (record) | `.state() / .authorize() / .login()` | 🌟 OAuth 3개 서비스 묶음 |
+| `OahOAuth` (record) | `.state() / .authorize() / .login() / .stateCookie()` | 🌟 OAuth 서비스 묶음 |
 | `OahJwt` (record) | `.provider() / .refresh() / .cookie()` | 🌟 JWT 3개 서비스 묶음 |
 | `OahSignup` (record) | `.provider() / .service() / .cookie()` | 🌟 Signup 3개 서비스 묶음 |
 
@@ -529,12 +576,13 @@ try {
         case USERINFO_EMPTY              -> // userinfo 비어있음
         case EMAIL_MISSING               -> // 콘솔에서 email scope/동의항목 미설정
         case STATE_INVALID               -> // CSRF state 검증 실패 (만료/재사용/불일치)
+        case STATE_COOKIE_INVALID        -> // startup — state-cookie 의 same-site/secure 조합 오류
         case REDIS_PREFIX_COLLISION      -> // startup 만
     }
 }
 ```
 
-**OahJwtErrorCode**: `SECRET_KEY_MISSING`, `SECRET_KEY_TOO_SHORT`, `TOKEN_TYPE_MISMATCH`, `EXPIRATION_INVALID`, `REFRESH_COOKIE_INSECURE_SAMESITE`
+**OahJwtErrorCode**: `SECRET_KEY_MISSING`, `SECRET_KEY_TOO_SHORT`, `TOKEN_TYPE_MISMATCH`, `EXPIRATION_INVALID`, `REFRESH_COOKIE_INSECURE_SAMESITE`, `BLACKLIST_REQUIRES_REDIS`
 **OahSignupTokenErrorCode**: `SECRET_KEY_MISSING`, `SECRET_KEY_TOO_SHORT`, `COOKIE_INSECURE_SAMESITE`, `EXPIRATION_INVALID`, `TOKEN_TYPE_MISMATCH`, `REDIS_PREFIX_COLLISION`
 
 ### 세팅/연결 실패 케이스
@@ -580,7 +628,8 @@ try {
 4. `codeVerifier` 를 `OahLoginService.fetchUserInfo(provider, code, codeVerifier)` 에 전달 → token 교환 시 함께 전송 → 서버가 code_challenge 와 검증
 
 **방어되는 공격**
-- **CSRF** — state 없거나 재사용 시 검증 실패 → 요청 거부
+- **로그인 CSRF** — `OahStateCookieWriter` 로 로그인을 시작한 브라우저인지 확인. **Redis 의 state 검증만으로는 막지 못합니다** (공격자가 자기 로그인으로 받은 정상 state 를 피해자에게 열게 할 수 있음)
+- **State 위조/재사용** — 발급하지 않았거나 이미 쓴 state 는 거부
 - **Code injection** — 공격자가 훔친 code 로 자기 재현하려 해도 code_verifier 를 모름
 - **Replay** — state 는 1회성 (GETDEL)
 
@@ -591,7 +640,9 @@ try {
 ## 9. 보안 특징
 - ✅ **Fail-fast**: secret 길이/필수 필드/쿠키 조합/HTTPS/prefix 충돌 startup 검증
 - ✅ **토큰 타입 강제**: `type=ACCESS/REFRESH/SIGNUP` 클레임 검증 → 재사용 차단
-- ✅ **CSRF `state`**: 1회성 GETDEL + provider 매칭 검증
+- ✅ **CSRF `state`**: 1회성 GETDEL + provider 매칭 검증 + 브라우저 쿠키 바인딩
+- ✅ **로그아웃 즉시 반영** (opt-in): access token 폐기, Redis 장애 시 거부
+- ✅ **검증된 이메일 구분**: `OahUserInfo.emailVerified()`
 - ✅ **PKCE (S256)**: code injection / code interception 공격 방어
 - ✅ **원자적 소비**: refresh rotation / signup 완료 / state 검증 모두 Redis `GETDEL`
 - ✅ **Timing-safe 비교**: `MessageDigest.isEqual`

@@ -10,4 +10,11 @@ public record OahTokenResponse(
         @JsonProperty("expires_in") Long expiresIn,
         @JsonProperty("refresh_token") String refreshToken,
         @JsonProperty("scope") String scope
-) {}
+) {
+    /** record 기본 toString 은 토큰을 그대로 출력하므로 가린다. */
+    @Override
+    public String toString() {
+        return "OahTokenResponse[accessToken=***, refreshToken=***, tokenType=" + tokenType
+                + ", expiresIn=" + expiresIn + ", scope=" + scope + "]";
+    }
+}

@@ -3,6 +3,26 @@
 이 프로젝트의 모든 주요 변경사항은 이 파일에 기록됩니다.
 버전 형식은 [Semantic Versioning](https://semver.org/) 기준.
 
+## [2.2.0] - Unreleased
+
+### Security
+
+- **로그인 CSRF 방어 추가** (`OahStateCookieWriter`, `OahOAuth.stateCookie()`). 기존 state 검증은 로그인을 시작한 브라우저인지 확인하지 않아, 공격자의 콜백 URL 을 연 피해자가 공격자 계정으로 로그인될 수 있었음.
+  **기존 사용자는 컨트롤러에 `write` / `matches` 호출을 추가해야 적용됩니다** (README §4).
+- 로그아웃한 access token 차단 추가 (`OahAccessTokenBlacklist`, `jwt.access-token-blacklist.enabled=true`)
+- 같은 초에 발급한 refresh token 이 서로 같아 rotation 이 무력화되던 문제 수정 (`jti` 추가)
+- `OahUserInfo.emailVerified()` 추가. 이메일로 계정을 연결할 때 확인 필요
+- `OahJwtAuthenticationFilter` 가 서블릿 필터로도 자동 등록되어 SecurityFilterChain 밖에서 인증 정보가 남을 수 있던 문제 수정
+- `OahTokenResponse.toString()` 이 provider 토큰을 출력하지 않도록 수정
+
+### Changed
+
+- `OahOAuth` 생성자에 `OahStateCookieWriter` 추가. 자동 등록 빈을 주입받는 경우 영향 없음, 직접 `new OahOAuth(...)` 하는 경우 인자 추가 필요
+
+### Added
+
+- Kakao/Google 로그인, 가입, 재발급, 로그아웃 전체 흐름 테스트. CI 에서 실제 Redis 로도 실행
+
 ## [2.1.2] - 2026-09-15
 
 ### Fixed

@@ -1,7 +1,10 @@
 package com.github.catomat0.oauthhelper.jwt.autoconfigure;
 
+import com.github.catomat0.oauthhelper.jwt.OahAccessTokenBlacklist;
 import com.github.catomat0.oauthhelper.jwt.OahJwt;
 import com.github.catomat0.oauthhelper.jwt.OahJwtAuthenticationFilter;
+import com.github.catomat0.oauthhelper.jwt.OahJwtErrorCode;
+import com.github.catomat0.oauthhelper.jwt.OahJwtException;
 import com.github.catomat0.oauthhelper.jwt.OahJwtProperties;
 import com.github.catomat0.oauthhelper.jwt.OahJwtProvider;
 import com.github.catomat0.oauthhelper.jwt.OahRefreshTokenCookieWriter;
@@ -11,6 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -19,6 +23,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -49,8 +54,31 @@ public class JwtAutoConfiguration {
 
         @Bean
         @ConditionalOnMissingBean
-        OahJwtAuthenticationFilter jwtAuthenticationFilter(OahJwtProvider jwtProvider) {
-            return new OahJwtAuthenticationFilter(jwtProvider);
+        OahJwtAuthenticationFilter jwtAuthenticationFilter(
+                OahJwtProvider jwtProvider,
+                OahJwtProperties properties,
+                ObjectProvider<OahAccessTokenBlacklist> blacklistProvider
+        ) {
+            OahAccessTokenBlacklist blacklist = blacklistProvider.getIfAvailable();
+            if (properties.getAccessTokenBlacklist().isEnabled() && blacklist == null) {
+                throw new OahJwtException(OahJwtErrorCode.BLACKLIST_REQUIRES_REDIS,
+                        "jwt.access-token-blacklist.enabled=true requires a RedisTemplate bean "
+                                + "(add spring-boot-starter-data-redis). Logged-out tokens would stay valid otherwise.");
+            }
+            return new OahJwtAuthenticationFilter(jwtProvider, blacklist);
+        }
+
+        /**
+         * Filter 빈은 Boot 가 서블릿 필터로도 자동 등록한다. SecurityFilterChain 밖에서 실행되면
+         * SecurityContext 가 정리되지 않고 스레드에 남을 수 있으므로 자동 등록을 끈다.
+         */
+        @Bean
+        @ConditionalOnMissingBean(name = "oahJwtFilterRegistration")
+        FilterRegistrationBean<OahJwtAuthenticationFilter> oahJwtFilterRegistration(
+                OahJwtAuthenticationFilter filter) {
+            FilterRegistrationBean<OahJwtAuthenticationFilter> registration = new FilterRegistrationBean<>(filter);
+            registration.setEnabled(false);
+            return registration;
         }
     }
 
@@ -66,6 +94,17 @@ public class JwtAutoConfiguration {
                 OahJwtProperties properties
         ) {
             return new OahRefreshTokenService(redisTemplate, properties);
+        }
+
+        @Bean
+        @ConditionalOnMissingBean
+        @ConditionalOnProperty(prefix = "jwt.access-token-blacklist", name = "enabled", havingValue = "true")
+        OahAccessTokenBlacklist accessTokenBlacklist(
+                RedisTemplate<String, String> redisTemplate,
+                OahJwtProvider jwtProvider,
+                OahJwtProperties properties
+        ) {
+            return new OahAccessTokenBlacklist(redisTemplate, jwtProvider, properties);
         }
 
         @Bean

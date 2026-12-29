@@ -11,6 +11,7 @@ public class OahProperties {
     private String stateRedisKeyPrefix = "OS:";
     private long stateTtlSeconds = 300L;
     private RestClient restClient = new RestClient();
+    private StateCookie stateCookie = new StateCookie();
 
     @PostConstruct
     void validate() {
@@ -21,6 +22,14 @@ public class OahProperties {
         if (stateTtlSeconds <= 0) {
             throw new OahException(OahErrorCode.STATE_TTL_INVALID,
                     "oauth.state-ttl-seconds must be positive; got " + stateTtlSeconds);
+        }
+        if ("None".equalsIgnoreCase(stateCookie.getSameSite()) && !stateCookie.isSecure()) {
+            throw new OahException(OahErrorCode.STATE_COOKIE_INVALID,
+                    "oauth.state-cookie.same-site=None requires secure=true (browsers drop the cookie otherwise).");
+        }
+        if ("Strict".equalsIgnoreCase(stateCookie.getSameSite())) {
+            throw new OahException(OahErrorCode.STATE_COOKIE_INVALID,
+                    "oauth.state-cookie.same-site=Strict is not sent on the redirect back from the provider. Use Lax.");
         }
     }
 
@@ -52,6 +61,9 @@ public class OahProperties {
     public long getStateTtlSeconds() { return stateTtlSeconds; }
     public void setStateTtlSeconds(long stateTtlSeconds) { this.stateTtlSeconds = stateTtlSeconds; }
 
+    public StateCookie getStateCookie() { return stateCookie; }
+    public void setStateCookie(StateCookie stateCookie) { this.stateCookie = stateCookie; }
+
     public RestClient getRestClient() { return restClient; }
     public void setRestClient(RestClient restClient) { this.restClient = restClient; }
 
@@ -60,7 +72,38 @@ public class OahProperties {
         return "OahProperties{kakao=" + kakao + ", google=" + google
                 + ", stateRedisKeyPrefix='" + stateRedisKeyPrefix + '\''
                 + ", stateTtlSeconds=" + stateTtlSeconds
-                + ", restClient=" + restClient + '}';
+                + ", restClient=" + restClient
+                + ", stateCookie=" + stateCookie + '}';
+    }
+
+    /** state 를 브라우저에 묶는 쿠키. 콜백은 외부 사이트에서 돌아오는 요청이라 Lax 가 기본값이다. */
+    public static class StateCookie {
+        private String name = "oauth_state";
+        private String path = "/";
+        private String domain;
+        private boolean secure = true;
+        private String sameSite = "Lax";
+
+        public String getName() { return name; }
+        public void setName(String name) { this.name = name; }
+
+        public String getPath() { return path; }
+        public void setPath(String path) { this.path = path; }
+
+        public String getDomain() { return domain; }
+        public void setDomain(String domain) { this.domain = domain; }
+
+        public boolean isSecure() { return secure; }
+        public void setSecure(boolean secure) { this.secure = secure; }
+
+        public String getSameSite() { return sameSite; }
+        public void setSameSite(String sameSite) { this.sameSite = sameSite; }
+
+        @Override
+        public String toString() {
+            return "StateCookie{name='" + name + "', path='" + path + "', domain='" + domain
+                    + "', secure=" + secure + ", sameSite='" + sameSite + "'}";
+        }
     }
 
     public static class RestClient {
