@@ -3,7 +3,7 @@
 이 프로젝트의 모든 주요 변경사항은 이 파일에 기록됩니다.
 버전 형식은 [Semantic Versioning](https://semver.org/) 기준.
 
-## [2.2.0] - Unreleased
+## [2.2.0] - 2026-12-29
 
 ### Security
 

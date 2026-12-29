@@ -34,7 +34,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.cattomato-libs:Oah:2.1.2'
+    implementation 'com.github.cattomato-libs:Oah:2.2.0'
 }
 ```
 
@@ -69,7 +69,7 @@ dependencies {
 <dependency>
     <groupId>com.github.cattomato-libs</groupId>
     <artifactId>Oah</artifactId>
-    <version>2.1.2</version>
+    <version>2.2.0</version>
 </dependency>
 ```
 
@@ -77,7 +77,7 @@ dependencies {
 
 | 표기 | 의미 |
 |---|---|
-| `2.1.2` | 특정 릴리즈 태그 (권장) |
+| `2.2.0` | 특정 릴리즈 태그 (권장) |
 | `main-SNAPSHOT` | main 브랜치 최신 커밋 (실험용, 캐시 30분) |
 | `<커밋해시>` | 특정 커밋 (재현 가능) |
 
@@ -136,7 +136,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.github.cattomato-libs:oauth-helper:2.1.2'
+    implementation 'com.github.cattomato-libs:oauth-helper:2.2.0'
 }
 ```
 
