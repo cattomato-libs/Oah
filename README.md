@@ -44,6 +44,25 @@ dependencies {
 - Redis 서버 **6.2 이상** (`GETDEL` 사용)
 - `spring-boot-starter-security` (선택 — `OahJwtAuthenticationFilter` 자동 등록 원할 때)
 
+### 2.1.x 에서 올릴 때
+
+버전만 올려도 기존 코드는 동작하지만, **로그인 CSRF 방어는 컨트롤러에 아래 호출을 추가해야 적용됩니다.** 전체 코드는 [§4](#4-콜백-컨트롤러-예시-풀-플로우) 참고.
+
+```java
+// authorize: 리다이렉트하기 전에
+oauth.stateCookie().write(response, params);
+
+// callback: state 를 검증하기 전에
+if (!oauth.stateCookie().matches(request, state)) {
+    throw new OahException(OahErrorCode.STATE_INVALID, "State does not belong to this browser");
+}
+oauth.stateCookie().clear(response);
+```
+
+- 로컬 HTTP 개발 환경은 [§3-1](#3-1-최소-설정-권장) 의 쿠키 설정이 필요합니다.
+- `new OahOAuth(...)` 를 직접 호출한다면 `OahStateCookieWriter` 인자를 추가하세요. 자동 등록 빈을 쓰면 영향 없습니다.
+- 이미 발급된 토큰은 그대로 유효합니다.
+
 ### 1-1. 왜 JitPack?
 
 | 상황 | JitPack | GitHub Packages | Maven Central |
@@ -181,15 +200,16 @@ dependencies {
 7. 생성 후 `Client ID` → `GOOGLE_CLIENT_ID`, `Client secret` → `GOOGLE_CLIENT_SECRET`
 8. `application.yml` 의 `oauth.google.scope` 에 `openid email profile` 포함 필수
 
-> 등록한 **redirect URI 는 프론트에서 브라우저로 리다이렉트되는 URL 이 아니라, 우리 백엔드 콜백 URL**. 프론트는 이 URL로 인가 코드를 받아 백엔드에 넘김.
+> 등록한 **redirect URI 는 프론트 URL 이 아니라 우리 백엔드 콜백 URL** 입니다. 브라우저가 Kakao/Google 에서 이 URL 로 바로 돌아오고, 이때 `oauth_state` 쿠키가 함께 전송됩니다.
+> 쿠키가 전송되려면 authorize 와 콜백의 **호스트가 같아야** 합니다 (서브도메인이 다르면 `oauth.state-cookie.domain` 지정).
 
 ---
 
 ## 3. 설정 (`application.yml`)
 
-### 3-1. 최소 설정 (권장) — 5개 항목만
+### 3-1. 최소 설정 (권장)
 
-Kakao/Google 표준 엔드포인트 URI 는 라이브러리가 하드코딩 디폴트로 제공. 필수 5개만 세팅하면 동작:
+Kakao/Google 표준 엔드포인트 URI 는 라이브러리가 디폴트로 제공합니다. 아래 항목만 세팅하면 동작:
 
 ```yaml
 oauth:
@@ -207,6 +227,17 @@ jwt:
 
 signup-token:
   secret-key: ${SIGNUP_TOKEN_SECRET}                  # jwt.secret-key 와 다른 값
+```
+
+**로컬 HTTP 개발** — 쿠키 디폴트는 HTTPS 기준(`Secure`)이라 브라우저에 따라 `http://localhost` 에서 저장되지 않습니다. 로컬 프로파일(`application-local.yml`)에만 추가하세요:
+
+```yaml
+oauth:
+  state-cookie: { secure: false }
+jwt:
+  refresh-cookie: { secure: false, same-site: Lax }
+signup-token:
+  cookie: { secure: false, same-site: Lax }
 ```
 
 ### 3-2. 전체 설정 (커스터마이징)
@@ -239,7 +270,7 @@ oauth:
     name: oauth_state
     path: /
     secure: true                                      # HTTP dev 는 false
-    same-site: Lax                                    # 프론트와 API 가 서로 다른 사이트면 None. Strict 는 사용 불가
+    same-site: Lax                                    # 디폴트 Lax. Strict 는 콜백에서 전송되지 않아 사용 불가
 
   # OAuth HTTP client 타임아웃 (Kakao/Google 호출)
   rest-client:
@@ -267,8 +298,8 @@ signup-token:
   redis-key-prefix: "ST:"                             # 디폴트 ST:
   cookie:
     name: signup_token                                # 디폴트 signup_token
-    same-site: Lax                                    # 프로덕션 HTTPS 는 None
-    secure: false                                     # 프로덕션 HTTPS 는 true
+    same-site: None                                   # 디폴트 None. HTTP dev 는 Lax
+    secure: true                                      # 디폴트 true. HTTP dev 는 false
     http-only: true                                   # 디폴트 true
     path: /                                           # 디폴트 /
 ```
@@ -309,7 +340,7 @@ openssl rand -base64 48    # jwt.secret-key 용
 openssl rand -base64 48    # signup-token.secret-key 용 (별도로 한 번 더)
 ```
 
-**Prefix 충돌 방지** — startup 시 `OahSignupTokenException(REDIS_PREFIX_COLLISION)` 로 fail-fast. 세 prefix 는 반드시 서로 달라야 함 (디폴트 `ST:` / `RT:` / `OS:` 그대로 쓰면 안전).
+**Prefix 충돌 방지** — startup 시 `OahSignupTokenException(REDIS_PREFIX_COLLISION)` 로 fail-fast. 모든 prefix 는 반드시 서로 달라야 함 (디폴트 `ST:` / `RT:` / `OS:` / `BL:` 그대로 쓰면 안전).
 
 ---
 
@@ -385,7 +416,7 @@ public class AuthController {
 ```
 
 > **개별 서비스 직접 주입 방식도 그대로 지원** — 파사드가 마음에 안 들면 `OahStateService`, `OahJwtProvider` 등 개별 빈을 그대로 주입해도 됨.
-> **파사드 자동 등록 조건**: 파사드 내부 3개 빈이 모두 존재해야 함. 예를 들어 Redis 미설정 → `OahJwt` 미등록 → `OahJwtProvider` 만 개별 주입.
+> **파사드 자동 등록 조건**: 파사드 내부 빈이 모두 존재해야 함. 예를 들어 Redis 미설정 → `OahJwt` 미등록 → `OahJwtProvider` 만 개별 주입.
 
 ### 4-1. Refresh token rotation (쿠키 기반)
 
@@ -413,6 +444,8 @@ public ResponseEntity<?> refresh(HttpServletRequest request, HttpServletResponse
     return ResponseEntity.ok().build();
 }
 ```
+
+이미 쓴 refresh token 이 다시 들어오면 `validateAndConsume` 은 저장된 토큰까지 지웁니다. 탈취로 보고 현재 세션도 끊어 재로그인시키는 동작입니다. 프론트에서 재발급 요청이 동시에 두 번 나가지 않게 하세요.
 
 ### 4-2. 회원가입 완료 (signup token → JWT 전환)
 
@@ -596,6 +629,10 @@ try {
 | startup `OahException(STATE_TTL_INVALID)` | `oauth.state-ttl-seconds` 값이 0 이하 |
 | startup `OahJwtException(EXPIRATION_INVALID)` | access/refresh expiration 이 0 이하 or refresh < access |
 | startup `OahJwtException(REFRESH_COOKIE_INSECURE_SAMESITE)` | `jwt.refresh-cookie.same-site=None` 인데 `secure=false`. 브라우저가 쿠키 drop |
+| startup `OahJwtException(BLACKLIST_REQUIRES_REDIS)` | `jwt.access-token-blacklist.enabled=true` 인데 Redis 미설정. `spring-boot-starter-data-redis` 추가 |
+| startup `OahException(STATE_COOKIE_INVALID)` | `oauth.state-cookie.same-site` 가 `Strict` 이거나, `None` 인데 `secure=false` |
+| 콜백에서 `stateCookie().matches` 가 항상 false | `write` 미호출, 로컬 HTTP 인데 `secure=true`, 또는 authorize 와 콜백의 호스트가 다름 (`localhost` 와 `127.0.0.1` 도 다른 호스트) |
+| blacklist 를 켠 뒤 모든 요청이 미인증 + ERROR `access token blacklist lookup failed` | Redis 장애. 폐기 여부를 확인할 수 없어 거부하는 정상 동작 |
 | startup WARN `OahRefreshTokenService will NOT be registered — RedisTemplate missing` | `spring-boot-starter-data-redis` 미추가. Redis 안 쓰고 access-only 라면 무시 가능 |
 | `OahException(PROVIDER_UNKNOWN)` | provider path variable 이 kakao/google 이외. URL 오탈자 확인 |
 | `OahException(PROVIDER_NOT_CONFIGURED)` | 호출한 provider config 미설정. `oauth.<provider>.client-id` 확인 |
@@ -620,8 +657,10 @@ try {
 3. `code_challenge = base64url(sha256(code_verifier))`
 4. Redis `OS:<state>` 에 `{provider}|{codeVerifier}` 저장 (TTL 5분, 프로퍼티로 조절)
 5. `OahAuthorizeParams(state, codeChallenge, "S256")` 반환
+6. `OahStateCookieWriter.write` 로 같은 state 를 HttpOnly 쿠키에 저장
 
 **callback 단계 (`OahStateService.validateAndConsume`)**
+0. `OahStateCookieWriter.matches` — 쿠키와 요청의 state 가 다르면 거부 (직접 호출 필요)
 1. Redis `GETDEL OS:<state>` — 원자적 조회+삭제
 2. 저장된 provider 와 요청의 provider 를 **timing-safe compare**
 3. 일치 시 `codeVerifier` 반환, 불일치/만료/재사용 시 `null`
@@ -646,7 +685,7 @@ try {
 - ✅ **PKCE (S256)**: code injection / code interception 공격 방어
 - ✅ **원자적 소비**: refresh rotation / signup 완료 / state 검증 모두 Redis `GETDEL`
 - ✅ **Timing-safe 비교**: `MessageDigest.isEqual`
-- ✅ **HttpOnly · SameSite · Secure** 쿠키 기본 (refresh/signup)
+- ✅ **HttpOnly · SameSite · Secure** 쿠키 기본 (refresh/signup/state)
 - ✅ **HTTPS 강제**: `token-uri` / `user-info-uri` http:// 시작 거부
 - ✅ **Secret 마스킹**: `toString()` 오버라이드
 - ✅ **Redis 미설정 명시적 WARN**: 조용한 실패 방지
